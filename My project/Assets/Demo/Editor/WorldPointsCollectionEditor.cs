@@ -192,7 +192,7 @@ namespace DefaultNamespace
 
             var hovered = _hoveredPoint;
             var ray = HandleUtility.GUIPointToWorldRay(input.mousePosition);
-            var canPlace = TryGetPlacementPosition(collection, ray, out var position);
+            var canPlace = TryGetPlacementPosition(collection, view, ray, out var position);
             if (input.type == EventType.MouseDown && input.button == 0)
             {
                 if (hovered != null)
@@ -221,7 +221,7 @@ namespace DefaultNamespace
             return true;
         }
 
-        private static bool TryGetPlacementPosition(WorldPointsCollection collection, Ray ray, out Vector3 position)
+        private bool TryGetPlacementPosition(WorldPointsCollection collection, SceneView view, Ray ray, out Vector3 position)
         {
             var physicsScene = collection.gameObject.scene.GetPhysicsScene();
             if (physicsScene.IsValid() && physicsScene.Raycast(ray.origin, ray.direction, out var hit,
@@ -231,7 +231,25 @@ namespace DefaultNamespace
                 return true;
             }
 
-            var plane = new Plane(collection.transform.up, collection.transform.position);
+            var map = collection.transform;
+            var normal = map.up;
+            if (view.orthographic)
+            {
+                var forward = view.camera.transform.forward;
+                var rightAlignment = Mathf.Abs(Vector3.Dot(forward, map.right));
+                var upAlignment = Mathf.Abs(Vector3.Dot(forward, map.up));
+                var forwardAlignment = Mathf.Abs(Vector3.Dot(forward, map.forward));
+
+                if (rightAlignment > upAlignment && rightAlignment >= forwardAlignment)
+                    normal = map.right;
+                else if (forwardAlignment > upAlignment)
+                    normal = map.forward;
+            }
+
+            var planePosition = view.orthographic && _selectedPoint != null
+                ? _selectedPoint.transform.position
+                : map.position;
+            var plane = new Plane(normal, planePosition);
             if (plane.Raycast(ray, out var distance))
             {
                 position = ray.GetPoint(distance);
@@ -300,7 +318,7 @@ namespace DefaultNamespace
             }
 
             const string addLabel = "Add World Point Here";
-            if (TryGetPlacementPosition(collection, _pointerRay, out var position))
+            if (TryGetPlacementPosition(collection, _pointerView, _pointerRay, out var position))
             {
                 menu.AppendAction(addLabel, _ => AddPoint(collection, position));
             }
