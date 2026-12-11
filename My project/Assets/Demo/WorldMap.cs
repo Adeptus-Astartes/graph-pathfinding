@@ -1,4 +1,3 @@
-using System;
 using SquareBeam.Pathfinding;
 using UnityEngine;
 
@@ -8,9 +7,35 @@ namespace DefaultNamespace
     {
         [SerializeField] private WorldPointsCollection _pointsCollection;
 
+        private const float PointRadius = 0.15f;
+
         private void OnDrawGizmos()
         {
-            
+            if (_pointsCollection == null || _pointsCollection.Points == null)
+                return;
+
+            var previousColor = Gizmos.color;
+            foreach (var point in _pointsCollection.Points)
+            {
+                if (point == null)
+                    continue;
+
+                var position = point.transform.position;
+                Gizmos.color = Color.yellow;
+                Gizmos.DrawSphere(position, PointRadius);
+
+                if (point.Neighbors == null)
+                    continue;
+
+                Gizmos.color = Color.cyan;
+                foreach (var neighbor in point.Neighbors)
+                {
+                    if (neighbor != null)
+                        Gizmos.DrawLine(position, neighbor.transform.position);
+                }
+            }
+
+            Gizmos.color = previousColor;
         }
 
         private void Start()

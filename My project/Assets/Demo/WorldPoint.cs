@@ -5,6 +5,8 @@ namespace DefaultNamespace
 {
     public class WorldPoint : MonoBehaviour
     {
-        [SerializeField] private List<WorldPoint> _neighbors;
+        [SerializeField] private List<WorldPoint> _neighbors = new();
+
+        public IReadOnlyList<WorldPoint> Neighbors => _neighbors;
     }
 }
