@@ -31,11 +31,32 @@ namespace DefaultNamespace
                 foreach (var neighbor in point.Neighbors)
                 {
                     if (neighbor != null)
-                        Gizmos.DrawLine(position, neighbor.transform.position);
+                        DrawConnection(position, neighbor.transform.position);
                 }
             }
 
             Gizmos.color = previousColor;
+        }
+
+        private void DrawConnection(Vector3 from, Vector3 to)
+        {
+            var offset = to - from;
+            var length = offset.magnitude;
+            if (length < 0.0001f)
+                return;
+
+            var direction = offset / length;
+            var sideways = Vector3.Cross(_pointsCollection.transform.up, direction);
+            if (sideways.sqrMagnitude < 0.0001f)
+                sideways = Vector3.Cross(_pointsCollection.transform.right, direction);
+
+            var tip = Vector3.Lerp(from, to, 0.7f);
+            var headLength = Mathf.Min(0.35f, length * 0.2f);
+            var headBase = tip - direction * headLength;
+            var wing = sideways.normalized * (headLength * 0.5f);
+            Gizmos.DrawLine(from, to);
+            Gizmos.DrawLine(tip, headBase + wing);
+            Gizmos.DrawLine(tip, headBase - wing);
         }
 
         private void Start()

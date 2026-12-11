@@ -1,6 +1,8 @@
+using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.EditorTools;
+using UnityEditor.SceneManagement;
 using UnityEngine.UIElements;
 using UnityEngine;
 
@@ -10,12 +12,75 @@ namespace DefaultNamespace
     public class WorldPointsCollectionEditor : EditorToolContext
     {
         private const float PickRadius = 10f;
+        private static WorldPointsCollection _pendingCollection;
+        private static WorldPoint _pendingPoint;
         private SceneView _pointerView;
         private Ray _pointerRay;
         private WorldPoint _hoveredPoint;
         private WorldPoint _selectedPoint;
         private WorldPoint _connectionSource;
         private bool _oneWay;
+
+        [InitializeOnLoadMethod]
+        private static void RegisterScenePicking()
+        {
+            SceneView.duringSceneGui += PickWithoutCollectionSelection;
+        }
+
+        private static void PickWithoutCollectionSelection(SceneView view)
+        {
+            var input = Event.current;
+            if (!view.drawGizmos || !IsPlainLeftClick(input) ||
+                ToolManager.activeContextType != typeof(GameObjectToolContext))
+                return;
+
+            var stage = StageUtility.GetCurrentStageHandle();
+            var collections = Object.FindObjectsByType<WorldPointsCollection>()
+                .Where(collection => StageUtility.GetStageHandle(collection.gameObject) == stage)
+                .ToArray();
+            var points = collections.SelectMany(collection => collection.Points).Distinct()
+                .Where(point => point != null && StageUtility.GetStageHandle(point.gameObject) == stage);
+            var point = PickPoint(points, input.mousePosition, view.camera);
+            if (point == null)
+                return;
+
+            var owners = collections.Where(collection => collection.Points.Contains(point)).ToArray();
+            var parent = point.GetComponentInParent<WorldPointsCollection>();
+            if (owners.Contains(parent))
+                SelectPoint(parent, point);
+            else if (owners.Length == 1)
+                SelectPoint(owners[0], point);
+            else
+                ShowCollectionMenu(owners, point);
+
+            input.Use();
+        }
+
+        private static void ShowCollectionMenu(WorldPointsCollection[] owners, WorldPoint point)
+        {
+            var menu = new GenericMenu();
+            for (var i = 0; i < owners.Length; i++)
+            {
+                var owner = owners[i];
+                var name = owner.name.Replace('/', '∕');
+                menu.AddItem(new GUIContent($"{i + 1}. {name}"), false, () => SelectPoint(owner, point));
+            }
+
+            menu.ShowAsContext();
+        }
+
+        private static void SelectPoint(WorldPointsCollection collection, WorldPoint point)
+        {
+            if (collection == null || point == null || !collection.Points.Contains(point))
+                return;
+
+            _pendingCollection = collection;
+            _pendingPoint = point;
+            if (Selection.activeGameObject == collection.gameObject)
+                ToolManager.SetActiveContext<WorldPointsCollectionEditor>();
+            else
+                Selection.activeGameObject = collection.gameObject;
+        }
 
         public override void OnWillBeDeactivated()
         {
@@ -36,10 +101,25 @@ namespace DefaultNamespace
 
         private void ActivateForSelection()
         {
-            if (target is WorldPointsCollection collection &&
-                Selection.activeGameObject == collection.gameObject &&
-                ToolManager.activeContextType == typeof(GameObjectToolContext))
+            if (target is not WorldPointsCollection collection ||
+                Selection.activeGameObject != collection.gameObject)
+                return;
+
+            if (ToolManager.activeContextType == typeof(GameObjectToolContext))
                 ToolManager.SetActiveContext<WorldPointsCollectionEditor>();
+        }
+
+        public override void OnActivated()
+        {
+            var collection = _pendingCollection;
+            var point = _pendingPoint;
+            _pendingCollection = null;
+            _pendingPoint = null;
+            if (collection == null || target != collection || point == null || !collection.Points.Contains(point))
+                return;
+
+            _selectedPoint = point;
+            SceneView.RepaintAll();
         }
 
         public override void OnToolGUI(EditorWindow window)
@@ -52,7 +132,7 @@ namespace DefaultNamespace
             {
                 _pointerView = view;
                 _pointerRay = HandleUtility.GUIPointToWorldRay(input.mousePosition);
-                var point = PickPoint(collection, input.mousePosition, view.camera);
+                var point = PickPoint(collection.Points, input.mousePosition, view.camera);
                 if (point != _hoveredPoint)
                 {
                     _hoveredPoint = point;
@@ -61,7 +141,7 @@ namespace DefaultNamespace
             }
 
             if (input.type == EventType.Repaint)
-                DrawPointFeedback(view, collection);
+                DrawPointFeedback(view);
 
             var source = _connectionSource;
             if (source == null)
@@ -69,11 +149,16 @@ namespace DefaultNamespace
                 if (_selectedPoint != null)
                     DrawPositionHandle(_selectedPoint);
 
-                if (IsPointClick(input))
+                if (IsPlainLeftClick(input))
                 {
-                    _selectedPoint = _hoveredPoint;
-                    input.Use();
-                    SceneView.RepaintAll();
+                    if (_selectedPoint != _hoveredPoint)
+                    {
+                        _selectedPoint = _hoveredPoint;
+                        SceneView.RepaintAll();
+                    }
+
+                    if (_hoveredPoint != null)
+                        input.Use();
                 }
                 return;
             }
@@ -92,8 +177,14 @@ namespace DefaultNamespace
 
         private bool IsPointClick(Event input)
         {
-            return input.type == EventType.MouseDown && input.button == 0 && !input.alt &&
-                   !Tools.viewToolActive && _hoveredPoint != null && GUIUtility.hotControl == 0;
+            return _hoveredPoint != null && IsPlainLeftClick(input);
+        }
+
+        private static bool IsPlainLeftClick(Event input)
+        {
+            return input.type == EventType.MouseDown && input.button == 0 &&
+                   input.modifiers == EventModifiers.None && !Tools.viewToolActive &&
+                   GUIUtility.hotControl == 0;
         }
 
         private static void DrawPositionHandle(WorldPoint point)
@@ -154,14 +245,15 @@ namespace DefaultNamespace
             }
         }
 
-        private static WorldPoint PickPoint(WorldPointsCollection collection, Vector2 mouse, Camera camera)
+        private static WorldPoint PickPoint(IEnumerable<WorldPoint> points, Vector2 mouse, Camera camera)
         {
             WorldPoint closest = null;
             var bestDistance = PickRadius * PickRadius;
             var bestDepth = float.PositiveInfinity;
-            foreach (var point in collection.Points)
+            foreach (var point in points)
             {
-                if (point == null)
+                if (point == null || SceneVisibilityManager.instance.IsHidden(point.gameObject) ||
+                    SceneVisibilityManager.instance.IsPickingDisabled(point.gameObject))
                     continue;
 
                 var screen = HandleUtility.WorldToGUIPointWithDepth(point.transform.position);
@@ -197,7 +289,7 @@ namespace DefaultNamespace
             SceneView.RepaintAll();
         }
 
-        private void DrawPointFeedback(SceneView view, WorldPointsCollection collection)
+        private void DrawPointFeedback(SceneView view)
         {
             var hovered = view == _pointerView ? _hoveredPoint : null;
             var source = _connectionSource;
@@ -208,21 +300,6 @@ namespace DefaultNamespace
                     DrawPointRing(view.camera, highlighted);
                 if (hovered != null && hovered != highlighted)
                     DrawPointRing(view.camera, hovered);
-            }
-
-            using (new Handles.DrawingScope(Color.cyan))
-            {
-                foreach (var point in collection.Points)
-                {
-                    if (point == null)
-                        continue;
-
-                    foreach (var neighbor in point.Neighbors)
-                    {
-                        if (neighbor != null && !HasNeighbor(neighbor, point))
-                            DrawArrow(point.transform.position, neighbor.transform.position);
-                    }
-                }
             }
 
             if (source == null)
@@ -264,7 +341,7 @@ namespace DefaultNamespace
                 return;
 
             var position = Vector3.Lerp(from, to, 0.65f);
-            var size = Mathf.Min(HandleUtility.GetHandleSize(position) * 0.16f, direction.magnitude * 0.25f);
+            var size = Mathf.Min(HandleUtility.GetHandleSize(position) * 0.5f, direction.magnitude * 0.25f);
             Handles.ArrowHandleCap(0, position, Quaternion.LookRotation(direction), size, EventType.Repaint);
         }
 
