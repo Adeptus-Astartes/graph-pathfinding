@@ -25,6 +25,7 @@ namespace DefaultNamespace
         private static void RegisterScenePicking()
         {
             SceneView.duringSceneGui += PickWithoutCollectionSelection;
+            EditorApplication.modifierKeysChanged += SceneView.RepaintAll;
         }
 
         private static void PickWithoutCollectionSelection(SceneView view)
@@ -147,7 +148,12 @@ namespace DefaultNamespace
             if (source == null)
             {
                 if (_selectedPoint != null)
+                {
+                    if (HandleLinkedPlacement(view, collection, input))
+                        return;
+
                     DrawPositionHandle(_selectedPoint);
+                }
 
                 if (IsPlainLeftClick(input))
                 {
@@ -173,6 +179,59 @@ namespace DefaultNamespace
                 ChangeConnection(source, _hoveredPoint, _oneWay, disconnect: false);
                 input.Use();
             }
+        }
+
+        private bool HandleLinkedPlacement(SceneView view, WorldPointsCollection collection, Event input)
+        {
+            if (input.modifiers != EventModifiers.Shift || Tools.viewToolActive || GUIUtility.hotControl != 0 ||
+                EditorWindow.mouseOverWindow != view)
+                return false;
+
+            if (input.type == EventType.MouseMove)
+                view.Repaint();
+
+            var hovered = _hoveredPoint;
+            var ray = HandleUtility.GUIPointToWorldRay(input.mousePosition);
+            var canPlace = TryGetPlacementPosition(collection, ray, out var position);
+            if (input.type == EventType.MouseDown && input.button == 0)
+            {
+                if (hovered != null)
+                    ChangeConnection(_selectedPoint, hovered, oneWay: false, disconnect: false);
+                else if (canPlace)
+                    AddPoint(collection, position, _selectedPoint);
+
+                input.Use();
+            }
+            else if (input.type == EventType.Repaint && hovered != _selectedPoint && (hovered != null || canPlace))
+            {
+                if (hovered != null)
+                    position = hovered.transform.position;
+
+                using (new Handles.DrawingScope(Color.cyan))
+                {
+                    Handles.DrawDottedLine(_selectedPoint.transform.position, position, 4f);
+                    if (hovered == null)
+                    {
+                        Handles.DrawWireDisc(position, view.camera.transform.forward,
+                            Mathf.Max(0.18f, HandleUtility.GetHandleSize(position) * 0.13f), 2f);
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        private static bool TryGetPlacementPosition(WorldPointsCollection collection, Ray ray, out Vector3 position)
+        {
+            var plane = new Plane(collection.transform.up, collection.transform.position);
+            if (plane.Raycast(ray, out var distance))
+            {
+                position = ray.GetPoint(distance);
+                return true;
+            }
+
+            position = default;
+            return false;
         }
 
         private bool IsPointClick(Event input)
@@ -232,11 +291,9 @@ namespace DefaultNamespace
                 return;
             }
 
-            var plane = new Plane(collection.transform.up, collection.transform.position);
             const string addLabel = "Add World Point Here";
-            if (plane.Raycast(_pointerRay, out var distance))
+            if (TryGetPlacementPosition(collection, _pointerRay, out var position))
             {
-                var position = _pointerRay.GetPoint(distance);
                 menu.AppendAction(addLabel, _ => AddPoint(collection, position));
             }
             else
@@ -388,12 +445,12 @@ namespace DefaultNamespace
             serialized.ApplyModifiedProperties();
         }
 
-        private void AddPoint(WorldPointsCollection collection, Vector3 position)
+        private void AddPoint(WorldPointsCollection collection, Vector3 position, WorldPoint source = null)
         {
             if (collection == null)
                 return;
 
-            const string action = "Add World Point";
+            var action = source == null ? "Add World Point" : "Add Connected World Point";
             Undo.IncrementCurrentGroup();
             var group = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName(action);
@@ -411,6 +468,13 @@ namespace DefaultNamespace
             points.arraySize++;
             points.GetArrayElementAtIndex(points.arraySize - 1).objectReferenceValue = point;
             owner.ApplyModifiedProperties();
+
+            if (source != null)
+            {
+                UpdateNeighbor(source, point, disconnect: false);
+                UpdateNeighbor(point, source, disconnect: false);
+            }
+
             _selectedPoint = point;
             Undo.CollapseUndoOperations(group);
             SceneView.RepaintAll();
