@@ -1,6 +1,5 @@
 using System.Linq;
 using UnityEditor;
-using UnityEditor.Actions;
 using UnityEditor.EditorTools;
 using UnityEngine.UIElements;
 using UnityEngine;
@@ -114,12 +113,10 @@ namespace DefaultNamespace
 
         public override void PopulateMenu(DropdownMenu menu)
         {
-            ContextMenuUtility.AddGameObjectEntriesTo(menu);
             if (target is not WorldPointsCollection collection || _pointerView == null ||
                 _pointerView != EditorWindow.mouseOverWindow)
                 return;
 
-            menu.AppendSeparator();
             var point = _hoveredPoint;
             var source = _connectionSource;
             if (source != null)
