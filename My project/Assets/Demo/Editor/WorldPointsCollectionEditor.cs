@@ -129,6 +129,23 @@ namespace DefaultNamespace
                 return;
 
             var input = Event.current;
+            var deleteKey = input.type == EventType.KeyDown &&
+                            input.keyCode is KeyCode.Delete or KeyCode.Backspace;
+            var deleteCommand = (input.type is EventType.ValidateCommand or EventType.ExecuteCommand) &&
+                                input.commandName is "Delete" or "SoftDelete";
+            if ((deleteKey || deleteCommand) && !EditorGUIUtility.editingTextField && GUIUtility.hotControl == 0)
+            {
+                var point = _selectedPoint;
+                var execute = input.type != EventType.ValidateCommand;
+                input.Use();
+                if (execute && point != null)
+                {
+                    _selectedPoint = null;
+                    DeletePoint(point);
+                }
+                return;
+            }
+
             if (input.type == EventType.Repaint || input.isMouse)
             {
                 _pointerView = view;
