@@ -1,3 +1,4 @@
+using System;
 using SquareBeam.Pathfinding;
 using UnityEngine;
 
@@ -5,6 +6,13 @@ namespace DefaultNamespace
 {
     public class WorldMap : MonoBehaviour
     {
+        [SerializeField] private WorldPointsCollection _pointsCollection;
+
+        private void OnDrawGizmos()
+        {
+            
+        }
+
         private void Start()
         {
             var graph = new Graph<string>();
