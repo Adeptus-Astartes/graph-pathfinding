@@ -223,6 +223,14 @@ namespace DefaultNamespace
 
         private static bool TryGetPlacementPosition(WorldPointsCollection collection, Ray ray, out Vector3 position)
         {
+            var physicsScene = collection.gameObject.scene.GetPhysicsScene();
+            if (physicsScene.IsValid() && physicsScene.Raycast(ray.origin, ray.direction, out var hit,
+                    Mathf.Infinity, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+            {
+                position = hit.point;
+                return true;
+            }
+
             var plane = new Plane(collection.transform.up, collection.transform.position);
             if (plane.Raycast(ray, out var distance))
             {
